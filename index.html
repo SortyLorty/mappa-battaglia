@@ -452,13 +452,14 @@ const ENEMY_COLOR="#b5302a", ALLY_COLOR="#56c4a8";
 const PEER_PREFIX="mappa-battaglia-";
 /* Server di appoggio: se il collegamento diretto (WebRTC) non passa, tipico dei telefoni Android su rete mobile,
    i messaggi passano da un broker MQTT pubblico via WebSocket sicuro (porta HTTPS-like), che funziona ovunque. */
-const RELAY_BROKERS=["wss://broker.emqx.io:8084/mqtt","wss://broker.hivemq.com:8884/mqtt"];
+// Tre broker diversi; l'ultimo usa la porta 443, che passa anche dai Wi-Fi che chiudono le altre porte.
+const RELAY_BROKERS=[{url:"wss://broker.emqx.io:8084/mqtt"},{url:"wss://broker.hivemq.com:8884/mqtt"},{url:"wss://public.cloud.shiftr.io:443",username:"public",password:"public"}];
 const RELAY_NS="sortylorty-mappa-battaglia/v1/";
 function loadMqtt(){return new Promise(res=>{if(window.mqtt)return res(true);const sc=document.createElement("script");sc.src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js";sc.onload=()=>res(!!window.mqtt);sc.onerror=()=>res(false);document.head.appendChild(sc)})}
 const rid=()=>Math.random().toString(36).slice(2,10);
 function startRelayMaster(){if(startRelayMaster.on)return;startRelayMaster.on=true;
  loadMqtt().then(ok=>{if(!ok)return;const base=RELAY_NS+S.room+"/";
-  RELAY_BROKERS.forEach(url=>{let cl;try{cl=mqtt.connect(url,{clientId:"mbm-"+rid(),clean:true,reconnectPeriod:5000,connectTimeout:10000,keepalive:30})}catch(e){return}
+  RELAY_BROKERS.forEach(bk=>{let cl;try{cl=mqtt.connect(bk.url,{clientId:"mbm-"+rid(),username:bk.username,password:bk.password,clean:true,reconnectPeriod:5000,connectTimeout:10000,keepalive:30})}catch(e){return}
    const vc=new Map();
    cl.on("connect",()=>cl.subscribe(base+"m"));
    cl.on("error",()=>{});
@@ -630,7 +631,7 @@ function startClient(room,asTable){
  let relayOn=false;
  const startRelay=()=>{if(relayOn)return;relayOn=true;loadMqtt().then(ok=>{if(!ok){if(!via)setNet("Collegamento non riuscito: controlla internet");return}
   const me="c"+rid(),base=RELAY_NS+room+"/";let i=0,got=false;
-  const tryBroker=()=>{if(via==="p2p")return;const url=RELAY_BROKERS[i%RELAY_BROKERS.length];let cl;try{cl=mqtt.connect(url,{clientId:"mbc-"+rid(),clean:true,reconnectPeriod:4000,connectTimeout:8000,keepalive:30})}catch(e){i++;return setTimeout(tryBroker,500)}
+  const tryBroker=()=>{if(via==="p2p")return;const bk=RELAY_BROKERS[i%RELAY_BROKERS.length];let cl;try{cl=mqtt.connect(bk.url,{clientId:"mbc-"+rid(),username:bk.username,password:bk.password,clean:true,reconnectPeriod:4000,connectTimeout:8000,keepalive:30})}catch(e){i++;return setTimeout(tryBroker,500)}
    let hello=null;const giveUp=setTimeout(()=>{if(got||via==="p2p")return;clearInterval(hello);try{cl.end(true)}catch(x){}i++;if(i<RELAY_BROKERS.length*2)tryBroker();else if(!via)setNet("Stanza non trovata: controlla il codice o chiedi al master se è aperta")},12000);
    const pub=x=>{try{cl.publish(base+"m",JSON.stringify(x))}catch(e){}};let welcomed=false;
    cl.on("error",()=>{});
