@@ -10,7 +10,7 @@ Mappa tattica per le one-shot della Gilda di Boar Tail: il master apre la battag
 
 ## Punti di fuga (nodo 3)
 
-Le caselle `X` sono buchi nel muro. Solo i nemici possono entrarci: chi ci arriva esce dalla mappa. Ogni nemico ha il suo numero di uscita (badge giallo, visibile solo al master). I giocatori non vedono i buchi finché il master non li rivela dal pannello «Punti di fuga» (per esempio dopo una prova di Saggezza (Percezione) CD 15). Sulle mappe buie c'è il pulsante «Torcia».
+Le caselle `X` sono buchi nel muro. Solo i nemici possono entrarci: chi ci arriva esce dalla mappa. Ogni nemico ha il suo numero di uscita (badge giallo, visibile solo al master). I giocatori non vedono i buchi finché il master non li rivela dal pannello «Punti di fuga» (per esempio dopo una prova di Saggezza (Percezione)). Sulle mappe buie c'è il pulsante «Torcia».
 
 ## Mappe incluse, divise per one-shot
 
