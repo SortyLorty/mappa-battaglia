@@ -450,6 +450,26 @@ const ONESHOTS=[
 const DEFAULT_PCS=[];
 const ENEMY_COLOR="#b5302a", ALLY_COLOR="#56c4a8";
 const PEER_PREFIX="mappa-battaglia-";
+/* Server di appoggio: se il collegamento diretto (WebRTC) non passa, tipico dei telefoni Android su rete mobile,
+   i messaggi passano da un broker MQTT pubblico via WebSocket sicuro (porta HTTPS-like), che funziona ovunque. */
+const RELAY_BROKERS=["wss://broker.emqx.io:8084/mqtt","wss://broker.hivemq.com:8884/mqtt"];
+const RELAY_NS="sortylorty-mappa-battaglia/v1/";
+function loadMqtt(){return new Promise(res=>{if(window.mqtt)return res(true);const sc=document.createElement("script");sc.src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js";sc.onload=()=>res(!!window.mqtt);sc.onerror=()=>res(false);document.head.appendChild(sc)})}
+const rid=()=>Math.random().toString(36).slice(2,10);
+function startRelayMaster(){if(startRelayMaster.on)return;startRelayMaster.on=true;
+ loadMqtt().then(ok=>{if(!ok)return;const base=RELAY_NS+S.room+"/";
+  RELAY_BROKERS.forEach(url=>{let cl;try{cl=mqtt.connect(url,{clientId:"mbm-"+rid(),clean:true,reconnectPeriod:5000,connectTimeout:10000,keepalive:30})}catch(e){return}
+   const vc=new Map();
+   cl.on("connect",()=>cl.subscribe(base+"m"));
+   cl.on("error",()=>{});
+   cl.on("message",(topic,buf)=>{let m;try{m=JSON.parse(String(buf))}catch(e){return}const cid=String(m.from||"").slice(0,40);if(!cid)return;
+    let conn=vc.get(cid);
+    if(!conn){conn={open:true,relay:true,last:Date.now(),send(x){try{cl.publish(base+"c/"+cid,JSON.stringify(x))}catch(e){}},close(){this.open=false}};vc.set(cid,conn);CONNS.set(conn,{role:"player",id:null})}
+    conn.last=Date.now();
+    if(m.t==="hello"){conn.send({t:"lobby",s:publicStateFor("player")});return}
+    if(m.t==="alive")return;
+    if(m.m)onMasterMsg(conn,m.m)});
+   setInterval(()=>{vc.forEach((c,id)=>{if(Date.now()-c.last>45000){vc.delete(id);CONNS.delete(c);renderSide()}})},10000)})})}
 
 /* ================= UTIL ================= */
 const $=s=>document.querySelector(s);
@@ -473,7 +493,7 @@ let S=null;         // stato completo (master) o pubblico (altri)
 let ME=null;        // id del token del giocatore
 let SEL=null;       // token selezionato
 let PEER=null, CONNS=new Map(), CONN=null, BC=null;
-let VIEW={scale:1,ox:0,oy:0,fitted:false,follow:true};
+let VIEW={scale:1,ox:0,oy:0,fitted:false,follow:true};let HOVER=null;
 let EDIT=null;      // strumento master: null | "door" | "fog"
 
 function newState(cfg){
@@ -557,13 +577,13 @@ function startMaster(st){
  try{BC=new BroadcastChannel(PEER_PREFIX+S.room);BC.onmessage=e=>{if(e.data&&e.data.t==="hello")broadcast()}}catch(e){}
  try{const MB=new BroadcastChannel(PEER_PREFIX+"master");MB.onmessage=e=>{const m=e.data||{};if(m.t==="ping")MB.postMessage({t:"pong",room:S.room,title:S.title});if(m.t==="merge"&&m.room===S.room){const n=mergeEnemies(m.enemies);MB.postMessage({t:"merged",n});toast(n?n+" nemici aggiunti in riserva":"Nessun nemico nuovo da aggiungere")}}}catch(e){}
  updateExplored();draw();
- if(typeof Peer==="undefined"){setNet("Offline: solo questo dispositivo e la vista tavolo locale");return}
+ if(typeof Peer==="undefined"){setNet("Collegamento diretto non disponibile: uso il server di appoggio");startRelayMaster();return}
  const open=()=>{PEER=new Peer(PEER_PREFIX+S.room,{debug:1});
   PEER.on("open",()=>setNet("Stanza aperta: i telefoni possono entrare"));
   PEER.on("error",e=>{if(e.type==="unavailable-id"){setNet("Riapro la stanza…");try{PEER.destroy()}catch(x){}setTimeout(open,4000)}else if(e.type==="network"||e.type==="server-error"||e.type==="socket-error"){setNet("Senza internet: telefoni non disponibili")}else setNet("Errore di rete: "+e.type)});
   PEER.on("disconnected",()=>{setNet("Riconnessione…");setTimeout(()=>{try{PEER.reconnect()}catch(x){}},2000)});
   PEER.on("connection",conn=>{CONNS.set(conn,{role:"player",id:null});conn.on("data",m=>onMasterMsg(conn,m));conn.on("close",()=>{CONNS.delete(conn);renderSide()});conn.on("open",()=>conn.send({t:"lobby",s:publicStateFor("player")}))})};
- open();
+ open();startRelayMaster();
  if(!startMaster.vis){startMaster.vis=true;setInterval(()=>{CONNS.forEach((v,c)=>{try{if(c.open)c.send({t:"ping"})}catch(x){}})},5000);document.addEventListener("visibilitychange",()=>{if(document.hidden||ROLE!=="master"||!PEER)return;if(PEER.destroyed)open();else if(PEER.disconnected){setNet("Riconnessione…");try{PEER.reconnect()}catch(x){}}})}
 }
 function onMasterMsg(conn,m){
@@ -591,19 +611,39 @@ function startClient(room,asTable){
  const onState=(s,you)=>{S=s;if(PREVIEW&&!tok(PREVIEW.id))PREVIEW=null;if(you)ME=you;if(ROLE==="player"&&ME&&$("#scrJoin").hidden===false)enterMap();if(!$("#scrMap").hidden){$("#title").textContent=S.title;draw();renderBar();renderSide()}if(ROLE==="player"&&!ME)renderJoin()};
  try{BC=new BroadcastChannel(PEER_PREFIX+room);BC.onmessage=e=>{if(asTable&&e.data&&e.data.t==="state")onState(e.data.s)};if(asTable)BC.postMessage({t:"hello"})}catch(e){}
  if(asTable){setupStage();renderSide();renderBar();$("#qrTop").hidden=false}
- if(typeof Peer==="undefined"){setNet(asTable?"Offline: vista tavolo locale":"Serve internet per entrare dal telefono");return}
+ const noPeer=typeof Peer==="undefined";
  setNet("Collegamento…");
  let wasIn=false; // già entrato una volta: se il master sparisce per poco (iPad in un'altra scheda), continua a riprovare
  let gen=0,last=Date.now(); // gen: solo l'ultimo tentativo conta; last: ultimo messaggio dal master (che manda un segnale ogni 5 s)
  const retry=ms=>{const g=gen;setTimeout(()=>{if(g!==gen)return;try{PEER.destroy()}catch(x){}connect()},ms)};
- setInterval(()=>{if(wasIn&&Date.now()-last>15000){last=Date.now();setNet("Collegamento perso, riprovo…");retry(0)}},3000);
- const connect=()=>{const g=++gen;last=Date.now();PEER=new Peer({debug:1});
-  PEER.on("open",()=>{CONN=PEER.connect(PEER_PREFIX+room,{reliable:true});
-   CONN.on("open",()=>{if(g!==gen)return;wasIn=true;last=Date.now();setNet("Collegato");const sv=ls.get("mb-player-"+room,null)||saved;if(asTable)CONN.send({t:"table"});else if(sv){CONN.send(sv.id?{t:"claim",id:sv.id,name:sv.name}:{t:"new",pc:sv.pc})}});
-   CONN.on("data",m=>{if(!m||g!==gen)return;last=Date.now();if(m.t==="ping")return;if(m.t==="lobby"){S=m.s;if(!asTable)renderJoin()}else if(m.t==="state")onState(m.s,m.you);else if(m.t==="err")toast(m.msg)});
-   CONN.on("close",()=>{if(g!==gen)return;setNet("Collegamento perso, riprovo…");retry(3000)})});
-  PEER.on("error",e=>{if(g!==gen)return;if(e.type==="peer-unavailable"){if(wasIn){setNet("Il master è un attimo fuori, riprovo…");retry(4000)}else setNet("Stanza non trovata: controlla il codice o chiedi al master se è aperta")}else{setNet("Errore di rete: "+e.type);retry(4000)}})};
- connect();
+ setInterval(()=>{if(wasIn&&Date.now()-last>15000){last=Date.now();setNet("Collegamento perso, riprovo…");if(via!=="relay")retry(0)}},3000);
+ let via=null; // "p2p" o "relay"
+ const onHello=()=>{const sv=ls.get("mb-player-"+room,null)||saved;if(asTable)send({t:"table"});else if(sv){send(sv.id?{t:"claim",id:sv.id,name:sv.name}:{t:"new",pc:sv.pc})}};
+ const handle=m=>{if(!m)return;last=Date.now();if(m.t==="ping")return;if(m.t==="lobby"){S=m.s;if(!asTable)renderJoin()}else if(m.t==="state")onState(m.s,m.you);else if(m.t==="err")toast(m.msg)};
+ const connect=()=>{if(via==="relay")return;const g=++gen;last=Date.now();PEER=new Peer({debug:1});
+  PEER.on("open",()=>{const c=PEER.connect(PEER_PREFIX+room,{reliable:true});
+   c.on("open",()=>{if(g!==gen||via==="relay"){try{c.close()}catch(x){}return}CONN=c;via="p2p";wasIn=true;last=Date.now();setNet("Collegato");onHello()});
+   c.on("data",m=>{if(g!==gen||via==="relay")return;handle(m)});
+   c.on("close",()=>{if(g!==gen||via==="relay")return;setNet("Collegamento perso, riprovo…");retry(3000)})});
+  PEER.on("error",e=>{if(g!==gen||via==="relay")return;if(e.type==="peer-unavailable"){if(wasIn){setNet("Il master è un attimo fuori, riprovo…");retry(4000)}else{setNet("Cerco la stanza…");startRelay()}}else{setNet("Collegamento diretto non riuscito, provo un'altra strada…");startRelay();retry(4000)}})};
+ // Se dopo qualche secondo il collegamento diretto non è aperto, si prova il server di appoggio.
+ let relayOn=false;
+ const startRelay=()=>{if(relayOn)return;relayOn=true;loadMqtt().then(ok=>{if(!ok){if(!via)setNet("Collegamento non riuscito: controlla internet");return}
+  const me="c"+rid(),base=RELAY_NS+room+"/";let i=0,got=false;
+  const tryBroker=()=>{if(via==="p2p")return;const url=RELAY_BROKERS[i%RELAY_BROKERS.length];let cl;try{cl=mqtt.connect(url,{clientId:"mbc-"+rid(),clean:true,reconnectPeriod:4000,connectTimeout:8000,keepalive:30})}catch(e){i++;return setTimeout(tryBroker,500)}
+   let hello=null;const giveUp=setTimeout(()=>{if(got||via==="p2p")return;clearInterval(hello);try{cl.end(true)}catch(x){}i++;if(i<RELAY_BROKERS.length*2)tryBroker();else if(!via)setNet("Stanza non trovata: controlla il codice o chiedi al master se è aperta")},12000);
+   const pub=x=>{try{cl.publish(base+"m",JSON.stringify(x))}catch(e){}};let welcomed=false;
+   cl.on("error",()=>{});
+   cl.on("connect",()=>{cl.subscribe(base+"c/"+me,()=>{pub({from:me,t:"hello"});clearInterval(hello);hello=setInterval(()=>{if(!got)pub({from:me,t:"hello"})},3000)})});
+   cl.on("message",(t,buf)=>{if(via==="p2p"){clearInterval(hello);try{cl.end(true)}catch(x){}return}let m;try{m=JSON.parse(String(buf))}catch(e){return}
+    if(!got){got=true;clearTimeout(giveUp);clearInterval(hello);via="relay";gen++;try{PEER&&PEER.destroy()}catch(x){}
+     CONN={open:true,send:x=>pub({from:me,m:x}),close(){}};wasIn=true;setNet("Collegato (tramite server di appoggio)");
+     setInterval(()=>pub({from:me,t:"alive"}),10000)}
+    handle(m);if(m.t==="lobby"){welcomed=true;onHello()}});
+   cl.on("reconnect",()=>{if(got)setNet("Collegamento perso, riprovo…")});
+   cl.on("connect",()=>{if(got){setNet("Collegato (tramite server di appoggio)");pub({from:me,t:"hello"})}})};
+  tryBroker()})};
+ if(noPeer)startRelay();else{setTimeout(()=>{if(!via)startRelay()},7000);connect()}
 }
 function send(m){if(CONN&&CONN.open)CONN.send(m);else toast("Non collegato al master")}
 
@@ -621,8 +661,11 @@ function enterMap(){show("#scrMap");setupStage();renderSide();renderBar();draw()
 
 /* ================= STAGE / DISEGNO ================= */
 const cv=$("#cv"),ctx=cv.getContext("2d");let DPR=1;
-function setupStage(){resize();if(!setupStage.done){addEventListener("resize",()=>{resize();draw()});bindPointer();setupStage.done=true}}
-function resize(){const r=$("#stage").getBoundingClientRect();DPR=window.devicePixelRatio||1;cv.width=Math.max(1,r.width*DPR);cv.height=Math.max(1,r.height*DPR);VIEW.fitted=false}
+function setupStage(){resize();if(!setupStage.done){addEventListener("resize",()=>{resize();draw()});try{new ResizeObserver(()=>{resize();draw()}).observe($("#stage"))}catch(e){}bindPointer();setupStage.done=true}}
+function resize(){const r=$("#stage").getBoundingClientRect();DPR=window.devicePixelRatio||1;const w=Math.max(1,Math.round(r.width*DPR)),h=Math.max(1,Math.round(r.height*DPR));if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}}
+function minScale(){if(!S)return 6;const cw=cv.width/DPR,chh=cv.height/DPR;return Math.min(cw/S.grid[0].length,chh/S.grid.length)}
+// La mappa non esce mai dallo schermo: al massimo dezoom si vede tutta, e non si trascina oltre i bordi.
+function clampView(){if(!S)return;const cw=cv.width/DPR,chh=cv.height/DPR,mn=minScale();VIEW.scale=Math.max(mn,Math.min(Math.max(mn,160),VIEW.scale));const mw=S.grid[0].length*VIEW.scale,mh=S.grid.length*VIEW.scale;VIEW.ox=mw<=cw+.5?(cw-mw)/2:Math.min(0,Math.max(cw-mw,VIEW.ox));VIEW.oy=mh<=chh+.5?(chh-mh)/2:Math.min(0,Math.max(chh-mh,VIEW.oy))}
 function fit(){if(!S)return;const W=S.grid[0].length,H=S.grid.length;const cw=cv.width/DPR,chh=cv.height/DPR;VIEW.scale=Math.min(cw/W,chh/H);VIEW.ox=(cw-W*VIEW.scale)/2;VIEW.oy=(chh-H*VIEW.scale)/2;VIEW.fitted=true}
 function followActive(){if(!VIEW.follow||ROLE==="master")return;const id=ROLE==="player"?ME:S.turn;const t=tok(id);if(!t)return;const cw=cv.width/DPR,chh=cv.height/DPR;const minScale=Math.min(cw,chh)/10;if(VIEW.scale<minScale)VIEW.scale=minScale;const tx=(t.x+.5)*VIEW.scale,ty=(t.y+.5)*VIEW.scale;const W=S.grid[0].length*VIEW.scale,H=S.grid.length*VIEW.scale;VIEW.ox=W<cw?(cw-W)/2:Math.min(0,Math.max(cw-W,cw/2-tx));VIEW.oy=H<chh?(chh-H)/2:Math.min(0,Math.max(chh-H,chh/2-ty))}
 function viewerVision(){
@@ -694,7 +737,7 @@ function viewerVision(){
 function label(t){const num=(t.name.match(/\s(\d+)$/)||[])[1];let words=t.name.replace(/\s\d+$/,"").split(/[\s-]+/).filter(Boolean);const stop=words.findIndex((w,i)=>i>0&&/^(il|lo|la|le|i|gli|di|del|della|dei|da|the|of)$/i.test(w));if(stop>0)words=words.slice(0,stop);if(num)return words[0][0].toUpperCase()+num;return words.length===1?words[0].slice(0,2).toUpperCase():words.slice(0,2).map(w=>w[0]).join("").toUpperCase()}
 function pill(txt,cx,cy,s,bg){ctx.font=`700 ${Math.max(12,s*.32)}px Alegreya Sans, sans-serif`;const w=ctx.measureText(txt).width+12,h=Math.max(18,s*.46);ctx.fillStyle=bg||"rgba(10,14,13,.88)";ctx.beginPath();ctx.roundRect?ctx.roundRect(cx-w/2,cy-h/2,w,h,h/2):ctx.rect(cx-w/2,cy-h/2,w,h);ctx.fill();ctx.fillStyle="#fff";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(txt,cx,cy+1)}
 function draw(){
- if(!S||$("#scrMap").hidden)return;if(!VIEW.fitted)fit();if(ROLE!=="master")followActive();
+ if(!S||$("#scrMap").hidden)return;if(!VIEW.fitted)fit();if(ROLE!=="master")followActive();clampView();
  const g=S.grid,W=g[0].length,H=g.length,s=VIEW.scale;
  ctx.setTransform(DPR,0,0,DPR,0,0);ctx.fillStyle="#07090a";ctx.fillRect(0,0,cv.width,cv.height);
  ctx.translate(VIEW.ox,VIEW.oy);
@@ -718,6 +761,8 @@ function draw(){
  if(vv&&fogOn)for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x;if(!vv.exp.has(i)){ctx.fillStyle="#000";ctx.fillRect(x*s-.5,y*s-.5,s+1,s+1)}else if(!vv.vis.has(i)){ctx.fillStyle="rgba(0,0,0,.6)";ctx.fillRect(x*s,y*s,s+.5,s+.5)}}
  // etichette della mappa
  const mk=(MAPS[S.mapId]||{}).marks||[];mk.forEach(([x,y,txt,mo])=>{if(ROLE!=="master"&&mo)return;if(vv&&fogOn&&!vv.exp.has(y*W+x))return;ctx.font=`600 ${Math.max(10,s*.24)}px Alegreya Sans, sans-serif`;const w=ctx.measureText(txt).width+10,h=Math.max(15,s*.36);const cx=(x+.5)*s,cy=(y+.5)*s;ctx.fillStyle=mo?"rgba(60,40,90,.85)":"rgba(20,16,10,.72)";ctx.beginPath();ctx.roundRect?ctx.roundRect(cx-w/2,cy-h/2,w,h,4):ctx.rect(cx-w/2,cy-h/2,w,h);ctx.fill();ctx.fillStyle=mo?"#d9c8ff":"#f1e4c8";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(txt,cx,cy+1)});
+ // casella sotto il mouse
+ if(HOVER&&isCell(g,HOVER[0],HOVER[1])&&ROLE!=="table"){ctx.strokeStyle="rgba(255,236,170,.9)";ctx.lineWidth=Math.max(1.5,s*.05);ctx.strokeRect(HOVER[0]*s+1,HOVER[1]*s+1,s-2,s-2)}
  // segnalini
  S.tokens.forEach(t=>{if(t.reserve)return;const i=t.y*W+t.x;
   if(vv&&t.kind==="enemy"&&(!vv.vis.has(i)||t.hidden))return;
@@ -744,14 +789,22 @@ function draw(){
 /* ================= INPUT ================= */
 function cellAt(px,py){const s=VIEW.scale;return[Math.floor((px-VIEW.ox)/s),Math.floor((py-VIEW.oy)/s)]}
 function bindPointer(){
+ // Coordinate sempre calcolate dal riquadro reale del canvas: niente scarti se il layout cambia.
+ const P=e=>{const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)*(cv.width/DPR)/(r.width||1),y:(e.clientY-r.top)*(cv.height/DPR)/(r.height||1)}};
  const pts=new Map();let start=null,moved=false,pinch=null;
- cv.addEventListener("pointerdown",e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.offsetX,y:e.offsetY});if(pts.size===1){start={x:e.offsetX,y:e.offsetY,ox:VIEW.ox,oy:VIEW.oy};moved=false}else if(pts.size===2){const[a,b]=[...pts.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),s:VIEW.scale,mx:(a.x+b.x)/2,my:(a.y+b.y)/2,ox:VIEW.ox,oy:VIEW.oy};moved=true}});
- cv.addEventListener("pointermove",e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,{x:e.offsetX,y:e.offsetY});
-  if(pts.size===2&&pinch){const[a,b]=[...pts.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);const ns=Math.max(6,Math.min(160,pinch.s*d/pinch.d));VIEW.ox=pinch.mx-(pinch.mx-pinch.ox)*ns/pinch.s;VIEW.oy=pinch.my-(pinch.my-pinch.oy)*ns/pinch.s;VIEW.scale=ns;VIEW.follow=false;draw()}
-  else if(pts.size===1&&start){const dx=e.offsetX-start.x,dy=e.offsetY-start.y;if(Math.hypot(dx,dy)>8)moved=true;if(moved){VIEW.ox=start.ox+dx;VIEW.oy=start.oy+dy;VIEW.follow=false;draw()}}});
- const up=e=>{const was=pts.has(e.pointerId);pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(was&&pts.size===0&&!moved){onTap(e.offsetX,e.offsetY)}if(pts.size===0)start=null};
+ cv.addEventListener("pointerdown",e=>{e.preventDefault();try{cv.setPointerCapture(e.pointerId)}catch(x){}const q=P(e);pts.set(e.pointerId,q);
+  if(pts.size===1){start={x:q.x,y:q.y,ox:VIEW.ox,oy:VIEW.oy,touch:e.pointerType!=="mouse"};moved=false}
+  else if(pts.size===2){const[a,b]=[...pts.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y)||1,s:VIEW.scale,mx:(a.x+b.x)/2,my:(a.y+b.y)/2,ox:VIEW.ox,oy:VIEW.oy};moved=true}});
+ cv.addEventListener("pointermove",e=>{const q=P(e);
+  if(e.pointerType==="mouse"&&!pts.size){const c=cellAt(q.x,q.y);if(!HOVER||HOVER[0]!==c[0]||HOVER[1]!==c[1]){HOVER=c;draw()}return}
+  if(!pts.has(e.pointerId))return;pts.set(e.pointerId,q);
+  if(pts.size===2&&pinch){const[a,b]=[...pts.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);const ns=Math.max(minScale(),Math.min(160,pinch.s*d/pinch.d));VIEW.ox=pinch.mx-(pinch.mx-pinch.ox)*ns/pinch.s;VIEW.oy=pinch.my-(pinch.my-pinch.oy)*ns/pinch.s;VIEW.scale=ns;VIEW.follow=false;draw()}
+  else if(pts.size===1&&start){const dx=q.x-start.x,dy=q.y-start.y;if(!moved&&Math.hypot(dx,dy)>(start.touch?14:6))moved=true;if(moved){VIEW.ox=start.ox+dx;VIEW.oy=start.oy+dy;VIEW.follow=false;clampView();draw()}}});
+ // il tocco conta dove è cominciato: un dito che scivola di poco non sposta la casella scelta
+ const up=e=>{const was=pts.has(e.pointerId);pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(was&&pts.size===0&&!moved&&start){onTap(start.x,start.y)}if(pts.size===0)start=null};
  cv.addEventListener("pointerup",up);cv.addEventListener("pointercancel",e=>{pts.delete(e.pointerId);pinch=null;start=null});
- cv.addEventListener("wheel",e=>{e.preventDefault();const f=e.deltaY<0?1.12:1/1.12;const ns=Math.max(6,Math.min(160,VIEW.scale*f));VIEW.ox=e.offsetX-(e.offsetX-VIEW.ox)*ns/VIEW.scale;VIEW.oy=e.offsetY-(e.offsetY-VIEW.oy)*ns/VIEW.scale;VIEW.scale=ns;VIEW.follow=false;draw()},{passive:false});
+ cv.addEventListener("pointerleave",e=>{if(e.pointerType==="mouse"&&HOVER){HOVER=null;draw()}});
+ cv.addEventListener("wheel",e=>{e.preventDefault();const q=P(e);const f=e.deltaY<0?1.12:1/1.12;const ns=Math.max(minScale(),Math.min(160,VIEW.scale*f));VIEW.ox=q.x-(q.x-VIEW.ox)*ns/VIEW.scale;VIEW.oy=q.y-(q.y-VIEW.oy)*ns/VIEW.scale;VIEW.scale=ns;VIEW.follow=false;clampView();draw()},{passive:false});
 }
 function onTap(px,py){
  if(!S)return;const[x,y]=cellAt(px,py);if(!isCell(S.grid,x,y))return;
