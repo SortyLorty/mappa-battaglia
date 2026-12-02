@@ -206,7 +206,7 @@ const MAPS={
  "#k...............r..k#",
  "#kk...kkbb........bkk#",
  "##########T###########"]},
- n9:{name:"Nodo 9 · Il recinto dei prigionieri",light:"luce",note:"Le sbarre dividono la stanza: a nord i prigionieri incatenati, a nord-est la gabbia di Kem. Grizzik passeggia davanti al cancello con le chiavi e Zannagrossa alla catena; le Zanne Nere sorvegliano il cancello, i guerrieri sono sparsi per la stanza, i ratti girano tra loro. Lo scolo al centro è dove Grizzik getta le chiavi. A est, il passaggio verso la Grotta: se Grizzik scappa da lì, Skritch è avvisato. Cancello e gabbia si aprono con «Apri/chiudi porte».",spawns:[[/grizzik/i,[[12,8]]],[/zannagrossa/i,[[14,8]]],[/zanna/i,[[10,7],[13,7],[9,7]]],[/guerr/i,[[6,10],[20,9],[9,14],[18,14],[24,11],[15,15],[4,7]]],[/ratt/i,[[11,9],[17,11],[21,13],[7,12]]],[/^kem/i,[[26,2]]]],marks:[[11,3,"Prigionieri"],[11,6,"Cancello"],[26,4,"Gabbia di Kem"],[14,11,"Scolo"],[28,9,"Verso la Grotta"]],rows:[
+ n9:{name:"Nodo 9 · Il recinto dei prigionieri",light:"luce",note:"Le sbarre dividono la stanza: a nord i prigionieri incatenati, a nord-est la gabbia di Sarrat, il PG della giocatrice in ritardo: il suo segnalino parte lì dentro, e quando esce apri la porta della gabbia con «Apri/chiudi porte». Grizzik passeggia davanti al cancello con le chiavi e Zannagrossa alla catena; le Zanne Nere sorvegliano il cancello, i guerrieri sono sparsi per la stanza, i ratti girano tra loro. Lo scolo al centro è dove Grizzik getta le chiavi. A est, il passaggio verso la Grotta: se Grizzik scappa da lì, Skritch è avvisato. Cancello e gabbia si aprono con «Apri/chiudi porte».",spawns:[[/grizzik/i,[[12,8]]],[/zannagrossa/i,[[14,8]]],[/zanna/i,[[10,7],[13,7],[9,7]]],[/guerr/i,[[6,10],[20,9],[9,14],[18,14],[24,11],[15,15],[4,7]]],[/ratt/i,[[11,9],[17,11],[21,13],[7,12]]],[/sarrat/i,[[26,2]]]],marks:[[11,3,"Prigionieri"],[11,6,"Cancello"],[26,4,"Gabbia di Sarrat"],[14,11,"Scolo"],[28,9,"Verso la Grotta"]],rows:[
  "##############################",
  "#......................=.....#",
  "#........o..........o..=.....#",
@@ -505,7 +505,7 @@ function newState(cfg){
  g.forEach((r,y)=>[...r].forEach((c,x)=>{if(c==="X")st.exits.push({n:st.exits.length+1,x,y,found:false})}));
  const spP=[],spE=[];g.forEach((r,y)=>[...r].forEach((c,x)=>{if(c==="P")spP.push([x,y]);if(c==="E")spE.push([x,y])}));
  const near=(from,used)=>{const W=g[0].length,q=[from],seen=new Set([from+""]);while(q.length){const[x,y]=q.shift();if(!blocksMove(ch(g,x,y))&&!used.has(x+","+y))return[x,y];for(const[dx,dy]of[[1,0],[0,1],[0,-1],[-1,0]]){const n=[x+dx,y+dy];if(isCell(g,n[0],n[1])&&!seen.has(n+"")&&!blocksMove(ch(g,n[0],n[1]))){seen.add(n+"");q.push(n)}}}return[1,1]};
- const usedP=new Set();(cfg.pcs||[]).forEach(p=>{let s=spP.find(([x,y])=>!usedP.has(x+","+y));if(!s)s=near(spP[0]||[1,1],usedP);usedP.add(s[0]+","+s[1]);st.tokens.push(mkTok("pc",p,s))});
+ const usedP=new Set();(cfg.pcs||[]).forEach(p=>{let s=null;for(const[re,cells]of(m.spawns||[])){if(!re.test(p.name))continue;s=cells.find(([x,y])=>!usedP.has(x+","+y))||null;if(s)break}if(!s)s=spP.find(([x,y])=>!usedP.has(x+","+y));if(!s)s=near(spP[0]||[1,1],usedP);usedP.add(s[0]+","+s[1]);st.tokens.push(mkTok("pc",p,s))});
  let j=0;const taken=new Set();const roleSpot=name=>{for(const[re,cells]of(m.spawns||[])){if(!re.test(name))continue;for(const[x,y]of cells){const k=x+","+y;if(!taken.has(k)){taken.add(k);return[x,y]}}}return null};
  (cfg.enemies||[]).forEach(e=>{for(let k=1;k<=(e.n||1);k++){let s=e.reserve?[-1,-1]:roleSpot(e.name);if(!s&&e.ally){s=near(spP[0]||[1,1],new Set([...usedP,...taken]));taken.add(s[0]+","+s[1]);usedP.add(s[0]+","+s[1])}if(!s){do{s=spE[j++%Math.max(1,spE.length)]||[g[0].length-2,1]}while(taken.has(s[0]+","+s[1])&&j<spE.length*2);taken.add(s[0]+","+s[1])}const t=mkTok(e.ally?"ally":"enemy",{name:(e.n>1?e.name+" "+k:e.name),color:e.ally?ALLY_COLOR:ENEMY_COLOR,speed:e.speed||9,dv:e.dv||18,ini:e.ini||0},s,!!e.hidden);if(e.inis&&e.inis[k-1]!=null)t.ini=+e.inis[k-1];if(e.reserve)t.reserve=true;st.tokens.push(t)}});
  return st;
@@ -675,7 +675,7 @@ function enterMap(){show("#scrMap");setupStage();renderSide();renderBar();draw()
 /* ================= STAGE / DISEGNO ================= */
 const cv=$("#cv"),ctx=cv.getContext("2d");let DPR=1;
 function setupStage(){resize();if(!setupStage.done){addEventListener("resize",()=>{resize();draw()});try{new ResizeObserver(()=>{resize();draw()}).observe($("#stage"))}catch(e){}bindPointer();setupStage.done=true}}
-function resize(){const r=$("#stage").getBoundingClientRect();DPR=window.devicePixelRatio||1;const w=Math.max(1,Math.round(r.width*DPR)),h=Math.max(1,Math.round(r.height*DPR));if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}}
+function resize(){const st=$("#stage");if(!st||ROLE==="closed")return;const r=st.getBoundingClientRect();DPR=window.devicePixelRatio||1;const w=Math.max(1,Math.round(r.width*DPR)),h=Math.max(1,Math.round(r.height*DPR));if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}}
 function minScale(){if(!S)return 6;const cw=cv.width/DPR,chh=cv.height/DPR;return Math.min(cw/S.grid[0].length,chh/S.grid.length)}
 // La mappa non esce mai dallo schermo: al massimo dezoom si vede tutta, e non si trascina oltre i bordi.
 function clampView(){if(!S)return;const cw=cv.width/DPR,chh=cv.height/DPR,mn=minScale();VIEW.scale=Math.max(mn,Math.min(Math.max(mn,160),VIEW.scale));const mw=S.grid[0].length*VIEW.scale,mh=S.grid.length*VIEW.scale;VIEW.ox=mw<=cw+.5?(cw-mw)/2:Math.min(0,Math.max(cw-mw,VIEW.ox));VIEW.oy=mh<=chh+.5?(chh-mh)/2:Math.min(0,Math.max(chh-mh,VIEW.oy))}
@@ -750,7 +750,7 @@ function viewerVision(){
 function label(t){const num=(t.name.match(/\s(\d+)$/)||[])[1];let words=t.name.replace(/\s\d+$/,"").split(/[\s-]+/).filter(Boolean);const stop=words.findIndex((w,i)=>i>0&&/^(il|lo|la|le|i|gli|di|del|della|dei|da|the|of)$/i.test(w));if(stop>0)words=words.slice(0,stop);if(num)return words[0][0].toUpperCase()+num;return words.length===1?words[0].slice(0,2).toUpperCase():words.slice(0,2).map(w=>w[0]).join("").toUpperCase()}
 function pill(txt,cx,cy,s,bg){ctx.font=`700 ${Math.max(12,s*.32)}px Alegreya Sans, sans-serif`;const w=ctx.measureText(txt).width+12,h=Math.max(18,s*.46);ctx.fillStyle=bg||"rgba(10,14,13,.88)";ctx.beginPath();ctx.roundRect?ctx.roundRect(cx-w/2,cy-h/2,w,h,h/2):ctx.rect(cx-w/2,cy-h/2,w,h);ctx.fill();ctx.fillStyle="#fff";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(txt,cx,cy+1)}
 function draw(){
- if(!S||$("#scrMap").hidden)return;if(!VIEW.fitted)fit();if(ROLE!=="master")followActive();clampView();
+ if(!S||ROLE==="closed"||!$("#scrMap")||$("#scrMap").hidden)return;if(!VIEW.fitted)fit();if(ROLE!=="master")followActive();clampView();
  const g=S.grid,W=g[0].length,H=g.length,s=VIEW.scale;
  ctx.setTransform(DPR,0,0,DPR,0,0);ctx.fillStyle="#07090a";ctx.fillRect(0,0,cv.width,cv.height);
  ctx.translate(VIEW.ox,VIEW.oy);
