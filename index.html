@@ -507,7 +507,7 @@ function newState(cfg){
  const near=(from,used)=>{const W=g[0].length,q=[from],seen=new Set([from+""]);while(q.length){const[x,y]=q.shift();if(!blocksMove(ch(g,x,y))&&!used.has(x+","+y))return[x,y];for(const[dx,dy]of[[1,0],[0,1],[0,-1],[-1,0]]){const n=[x+dx,y+dy];if(isCell(g,n[0],n[1])&&!seen.has(n+"")&&!blocksMove(ch(g,n[0],n[1]))){seen.add(n+"");q.push(n)}}}return[1,1]};
  const usedP=new Set();(cfg.pcs||[]).forEach(p=>{let s=spP.find(([x,y])=>!usedP.has(x+","+y));if(!s)s=near(spP[0]||[1,1],usedP);usedP.add(s[0]+","+s[1]);st.tokens.push(mkTok("pc",p,s))});
  let j=0;const taken=new Set();const roleSpot=name=>{for(const[re,cells]of(m.spawns||[])){if(!re.test(name))continue;for(const[x,y]of cells){const k=x+","+y;if(!taken.has(k)){taken.add(k);return[x,y]}}}return null};
- (cfg.enemies||[]).forEach(e=>{for(let k=1;k<=(e.n||1);k++){let s=e.reserve?[-1,-1]:roleSpot(e.name);if(!s&&e.ally){s=near(spP[0]||[1,1],new Set([...usedP,...taken]));taken.add(s[0]+","+s[1]);usedP.add(s[0]+","+s[1])}if(!s){do{s=spE[j++%Math.max(1,spE.length)]||[g[0].length-2,1]}while(taken.has(s[0]+","+s[1])&&j<spE.length*2);taken.add(s[0]+","+s[1])}const t=mkTok(e.ally?"ally":"enemy",{name:(e.n>1?e.name+" "+k:e.name),color:e.ally?ALLY_COLOR:ENEMY_COLOR,speed:e.speed||9,dv:e.dv||18},s,!e.ally);if(e.reserve)t.reserve=true;st.tokens.push(t)}});
+ (cfg.enemies||[]).forEach(e=>{for(let k=1;k<=(e.n||1);k++){let s=e.reserve?[-1,-1]:roleSpot(e.name);if(!s&&e.ally){s=near(spP[0]||[1,1],new Set([...usedP,...taken]));taken.add(s[0]+","+s[1]);usedP.add(s[0]+","+s[1])}if(!s){do{s=spE[j++%Math.max(1,spE.length)]||[g[0].length-2,1]}while(taken.has(s[0]+","+s[1])&&j<spE.length*2);taken.add(s[0]+","+s[1])}const t=mkTok(e.ally?"ally":"enemy",{name:(e.n>1?e.name+" "+k:e.name),color:e.ally?ALLY_COLOR:ENEMY_COLOR,speed:e.speed||9,dv:e.dv||18,ini:e.ini||0},s,!!e.hidden);if(e.reserve)t.reserve=true;st.tokens.push(t)}});
  return st;
 }
 let UID=1;
@@ -594,6 +594,7 @@ function startMaster(st){
   PEER.on("disconnected",()=>{setNet("Riconnessione…");setTimeout(()=>{try{PEER.reconnect()}catch(x){}},2000)});
   PEER.on("connection",conn=>{CONNS.set(conn,{role:"player",id:null});conn.on("data",m=>onMasterMsg(conn,m));conn.on("close",()=>{CONNS.delete(conn);renderSide()});conn.on("open",()=>conn.send({t:"lobby",s:publicStateFor("player")}))})};
  open();startRelayMaster();
+ {const hid=S.tokens.filter(t=>t.kind!=="pc"&&!t.reserve&&t.hidden);if(hid.length)setTimeout(()=>toast(hid.length+" PNG partono nascosti: "+hid.map(t=>t.name).join(", ")),600)}
  if(!startMaster.vis){startMaster.vis=true;setInterval(()=>{CONNS.forEach((v,c)=>{try{if(c.open)c.send({t:"ping"})}catch(x){}})},5000);document.addEventListener("visibilitychange",()=>{if(document.hidden||ROLE!=="master"||!PEER)return;if(PEER.destroyed)open();else if(PEER.disconnected){setNet("Riconnessione…");try{PEER.reconnect()}catch(x){}}})}
 }
 function onMasterMsg(conn,m){
@@ -614,7 +615,7 @@ function onMasterMsg(conn,m){
  if(m.t==="torch"){if(c.id!==m.id)return;const t=tok(m.id);if(t){t.torch=!t.torch;updateExplored();broadcast();renderSide();draw();toast(t.name+(t.torch?" accende una torcia":" spegne la torcia"))}return}
  if(m.t==="endturn"){if(c.id===S.turn){nextTurn();}return}
 }
-function mergeEnemies(list){let added=0;(list||[]).forEach(e=>{const base=e.name;const have=S.tokens.filter(t=>t.name===base||t.name.replace(/\s\d+$/,"")===base).length;for(let k=have+1;k<=(e.n||1);k++){const t=mkTok(e.ally?"ally":"enemy",{name:(e.n>1?base+" "+k:base),color:e.ally?ALLY_COLOR:ENEMY_COLOR,speed:e.speed||9,dv:e.dv||18},[-1,-1],!e.ally);t.reserve=true;S.tokens.push(t);added++}});broadcast();renderSide();draw();return added}
+function mergeEnemies(list){let added=0;(list||[]).forEach(e=>{const base=e.name;const have=S.tokens.filter(t=>t.name===base||t.name.replace(/\s\d+$/,"")===base).length;for(let k=have+1;k<=(e.n||1);k++){const t=mkTok(e.ally?"ally":"enemy",{name:(e.n>1?base+" "+k:base),color:e.ally?ALLY_COLOR:ENEMY_COLOR,speed:e.speed||9,dv:e.dv||18,ini:e.ini||0},[-1,-1],!!e.hidden);t.reserve=true;S.tokens.push(t);added++}});broadcast();renderSide();draw();return added}
 function freeSpawn(kind){const g=S.grid;for(let y=0;y<g.length;y++)for(let x=0;x<g[0].length;x++)if(g[y][x]===kind&&!tokAt(x,y))return[x,y];for(let y=1;y<g.length;y++)for(let x=1;x<g[0].length;x++)if(!blocksMove(g[y][x])&&!tokAt(x,y))return[x,y];return[1,1]}
 
 function startClient(room,asTable){
@@ -789,6 +790,7 @@ function draw(){
   if(t.hidden&&t.kind!=="enemy"){ctx.save();ctx.globalAlpha=1;ctx.setLineDash([s*.12,s*.08]);ctx.lineWidth=Math.max(2,s*.07);ctx.strokeStyle="#9fe3ff";ctx.beginPath();ctx.arc(cx,cy,r+s*.07,0,Math.PI*2);ctx.stroke();ctx.restore()}
   ctx.fillStyle="#fff";ctx.font=`800 ${Math.max(10,s*.34)}px Alegreya Sans, sans-serif`;ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(label(t),cx,cy+1);
   if(ROLE==="master"){const ex=exitFor(t);if(ex){const bx=cx+r*.75,by=cy-r*.75;ctx.fillStyle="#ffcf6e";ctx.beginPath();ctx.arc(bx,by,s*.17,0,7);ctx.fill();ctx.fillStyle="#1a1206";ctx.font=`800 ${Math.max(9,s*.22)}px Alegreya Sans, sans-serif`;ctx.fillText(String(ex.n),bx,by+1)}}
+  if(ROLE==="master"&&t.hidden&&t.kind!=="pc"){ctx.save();ctx.setLineDash([s*.08,s*.06]);ctx.strokeStyle="#e8c547";ctx.lineWidth=Math.max(2,s*.06);ctx.beginPath();ctx.arc(cx,cy,r+s*.08,0,7);ctx.stroke();ctx.restore()}
   if(t.torch){ctx.fillStyle="#ffcf6e";ctx.beginPath();ctx.arc(cx-r*.75,cy-r*.75,s*.1,0,7);ctx.fill()}
   if(t.down){ctx.strokeStyle="#000";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(cx-r*.6,cy-r*.6);ctx.lineTo(cx+r*.6,cy+r*.6);ctx.moveTo(cx+r*.6,cy-r*.6);ctx.lineTo(cx-r*.6,cy+r*.6);ctx.stroke()}
   ctx.globalAlpha=1;
@@ -842,7 +844,9 @@ function renderSide(){
  if(ROLE!=="master"){sd.hidden=true;$("#sideToggle").hidden=true;return}
  $("#sideToggle").hidden=false;
  const cur=tok(S.turn),sel=tok(SEL);const players=[...CONNS.values()].filter(c=>c.role==="player"&&c.id).length,tables=[...CONNS.values()].filter(c=>c.role==="table").length;
+ const hid=S.tokens.filter(t=>t.kind!=="pc"&&!t.reserve&&t.hidden);
  sd.innerHTML=`
+ ${hid.length?`<div class="note" style="border:1px solid #c9a227;background:rgba(201,162,39,.15);color:inherit;padding:8px 10px;border-radius:8px"><b>Nascosti ai giocatori:</b> ${hid.map(t=>esc(t.name)).join(", ")}. Li vedi solo tu, con il bordo tratteggiato.</div>`:`<div class="note">Tutti i PNG in campo sono visibili ai giocatori (quando un PG li vede). Se qualcuno deve partire nascosto, selezionalo e premi «Nascondi ai giocatori» prima di dare il QR.</div>`}
  <div class="row"><button class="pri" id="mQr">QR per i telefoni</button><button id="mTable">Vista tavolo</button></div>
  <div class="note">${players} telefoni collegati${tables?` · ${tables} viste tavolo`:""}</div>
  <h3>Modalità</h3>
