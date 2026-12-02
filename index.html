@@ -460,7 +460,7 @@ const rid=()=>Math.random().toString(36).slice(2,10);
 function startRelayMaster(){if(startRelayMaster.on)return;startRelayMaster.on=true;
  loadMqtt().then(ok=>{if(!ok)return;const base=RELAY_NS+S.room+"/";
   RELAY_BROKERS.forEach(bk=>{let cl;try{cl=mqtt.connect(bk.url,{clientId:"mbm-"+rid(),username:bk.username,password:bk.password,clean:true,reconnectPeriod:5000,connectTimeout:10000,keepalive:30})}catch(e){return}
-   const vc=new Map();
+   (window.RELAY_CL=window.RELAY_CL||[]).push(cl);const vc=new Map();
    cl.on("connect",()=>cl.subscribe(base+"m"));
    cl.on("error",()=>{});
    cl.on("message",(topic,buf)=>{let m;try{m=JSON.parse(String(buf))}catch(e){return}const cid=String(m.from||"").slice(0,40);if(!cid)return;
@@ -478,7 +478,8 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 function toast(t){const el=$("#toast");el.textContent=t;el.classList.add("show");clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove("show"),2200)}
 function b64d(s){s=s.replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";return decodeURIComponent(escape(atob(s)))}
-function roomCode(){const w=["RATTO","LAMA","TORRE","LUNA","FOGNA","ZANNA","RAME","CODA","GILDA","OMBRA"];return w[Math.floor(Math.random()*w.length)]+"-"+(10+Math.floor(Math.random()*90))}
+function roomCode(){const last=ls.get("mb-room",null);if(last&&Date.now()-last.t<12*3600e3){ls.set("mb-room",{c:last.c,t:Date.now()});return last.c}const c=newCode();ls.set("mb-room",{c,t:Date.now()});return c}
+function newCode(){const w=["RATTO","LAMA","TORRE","LUNA","FOGNA","ZANNA","RAME","CODA","GILDA","OMBRA"];return w[Math.floor(Math.random()*w.length)]+"-"+(10+Math.floor(Math.random()*90))}
 function show(id){["#scrHome","#scrSetup","#scrJoin","#scrMap"].forEach(s=>$(s).hidden=s!==id);$("#bar").hidden=id!=="#scrMap"}
 const isCell=(g,x,y)=>y>=0&&y<g.length&&x>=0&&x<g[0].length;
 const ch=(g,x,y)=>isCell(g,x,y)?g[y][x]:"#";
@@ -576,7 +577,8 @@ function startMaster(st){
  ROLE="master";S=st;ls.set("mb-master",S);show("#scrMap");setupStage();renderSide();renderBar();
  $("#roomCode").hidden=false;$("#roomCode").textContent=S.room;$("#title").textContent=S.title;
  try{BC=new BroadcastChannel(PEER_PREFIX+S.room);BC.onmessage=e=>{if(e.data&&e.data.t==="hello")broadcast()}}catch(e){}
- try{const MB=new BroadcastChannel(PEER_PREFIX+"master");MB.onmessage=e=>{const m=e.data||{};if(m.t==="ping")MB.postMessage({t:"pong",room:S.room,title:S.title});if(m.t==="merge"&&m.room===S.room){const n=mergeEnemies(m.enemies);MB.postMessage({t:"merged",n});toast(n?n+" nemici aggiunti in riserva":"Nessun nemico nuovo da aggiungere")}}}catch(e){}
+ try{const MB=new BroadcastChannel(PEER_PREFIX+"master");MB.onmessage=e=>{const m=e.data||{};if(m.t==="ping")MB.postMessage({t:"pong",room:S.room,title:S.title});if(m.t==="close"&&m.room===S.room&&ROLE==="master"){CONNS.forEach((v,c)=>{try{c.close()}catch(x){}});CONNS.clear();try{PEER&&PEER.destroy()}catch(x){}(window.RELAY_CL||[]).forEach(c=>{try{c.end(true)}catch(x){}});ROLE="closed";document.body.innerHTML='<div style="padding:40px;font:18px sans-serif;color:#eee;background:#111;min-height:100vh">Questa battaglia è stata chiusa: ne è iniziata una nuova in un\'altra scheda. Puoi chiudere questa scheda.</div>';return}
+ if(m.t==="merge"&&m.room===S.room){const n=mergeEnemies(m.enemies);MB.postMessage({t:"merged",n});toast(n?n+" nemici aggiunti in riserva":"Nessun nemico nuovo da aggiungere")}}}catch(e){}
  updateExplored();draw();
  if(typeof Peer==="undefined"){setNet("Collegamento diretto non disponibile: uso il server di appoggio");startRelayMaster();return}
  const open=()=>{PEER=new Peer(PEER_PREFIX+S.room,{debug:1});
@@ -590,7 +592,8 @@ function startMaster(st){
 function onMasterMsg(conn,m){
  const c=CONNS.get(conn);if(!c||!m)return;
  if(m.t==="table"){c.role="table";broadcast();return}
- if(m.t==="claim"){const t=tok(m.id);if(!t||t.kind!=="pc"){conn.send({t:"err",msg:"Personaggio non trovato"});return}t.owner=m.name||t.name;c.id=t.id;c.role="player";broadcast();renderSide();toast((m.name||t.name)+" è entrato");return}
+ if(m.t==="claim"){let t=tok(m.id);if(!t||t.kind!=="pc"){const nm=String(m.name||"").toLowerCase();t=S.tokens.find(x=>x.kind==="pc"&&x.name.toLowerCase()===nm)}if(!t&&m.name){m={t:"new",pc:m.pc||{name:m.name}}}else if(!t){conn.send({t:"err",msg:"Personaggio non trovato"});return}}
+ if(m.t==="claim"){const t=tok(m.id)&&tok(m.id).kind==="pc"?tok(m.id):S.tokens.find(x=>x.kind==="pc"&&x.name.toLowerCase()===String(m.name||"").toLowerCase());t.owner=m.name||t.name;c.id=t.id;c.role="player";broadcast();renderSide();toast((m.name||t.name)+" è entrato");return}
  if(m.t==="new"){const p=m.pc||{};const name=String(p.name||"").slice(0,30).trim();if(!name){conn.send({t:"err",msg:"Serve un nome"});return}
   let t=S.tokens.find(x=>x.kind==="pc"&&x.name.toLowerCase()===name.toLowerCase());
   if(!t){const sp=freeSpawn("P");t=mkTok("pc",{name,color:p.color,speed:p.speed,dv:p.dv},sp);S.tokens.push(t)}
@@ -609,7 +612,7 @@ function freeSpawn(kind){const g=S.grid;for(let y=0;y<g.length;y++)for(let x=0;x
 function startClient(room,asTable){
  ROLE=asTable?"table":"player";show(asTable?"#scrMap":"#scrJoin");$("#roomCode").hidden=false;$("#roomCode").textContent=room;
  const saved=ls.get("mb-player-"+room,null);
- const onState=(s,you)=>{S=s;if(PREVIEW&&!tok(PREVIEW.id))PREVIEW=null;if(you)ME=you;if(ROLE==="player"&&ME&&$("#scrJoin").hidden===false)enterMap();if(!$("#scrMap").hidden){$("#title").textContent=S.title;draw();renderBar();renderSide()}if(ROLE==="player"&&!ME)renderJoin()};
+ const onState=(s,you)=>{if(!S||S.mapId!==s.mapId)VIEW.fitted=false;S=s;if(PREVIEW&&!tok(PREVIEW.id))PREVIEW=null;if(you)ME=you;if(ROLE==="player"&&ME&&$("#scrJoin").hidden===false)enterMap();if(!$("#scrMap").hidden){$("#title").textContent=S.title;draw();renderBar();renderSide()}if(ROLE==="player"&&!ME)renderJoin()};
  try{BC=new BroadcastChannel(PEER_PREFIX+room);BC.onmessage=e=>{if(asTable&&e.data&&e.data.t==="state")onState(e.data.s)};if(asTable)BC.postMessage({t:"hello"})}catch(e){}
  if(asTable){setupStage();renderSide();renderBar();$("#qrTop").hidden=false}
  const noPeer=typeof Peer==="undefined";
@@ -617,7 +620,7 @@ function startClient(room,asTable){
  let wasIn=false; // già entrato una volta: se il master sparisce per poco (iPad in un'altra scheda), continua a riprovare
  let gen=0,last=Date.now(); // gen: solo l'ultimo tentativo conta; last: ultimo messaggio dal master (che manda un segnale ogni 5 s)
  const retry=ms=>{const g=gen;setTimeout(()=>{if(g!==gen)return;try{PEER.destroy()}catch(x){}connect()},ms)};
- setInterval(()=>{if(wasIn&&Date.now()-last>15000){last=Date.now();setNet("Collegamento perso, riprovo…");if(via!=="relay")retry(0)}},3000);
+ setInterval(()=>{if(wasIn&&Date.now()-last>15000){last=Date.now();setNet("Collegamento perso, riprovo…");if(via!=="relay")retry(0);else if(window.RELAY_HELLO)window.RELAY_HELLO()}},3000);
  let via=null; // "p2p" o "relay"
  const onHello=()=>{const sv=ls.get("mb-player-"+room,null)||saved;if(asTable)send({t:"table"});else if(sv){send(sv.id?{t:"claim",id:sv.id,name:sv.name}:{t:"new",pc:sv.pc})}};
  const handle=m=>{if(!m)return;last=Date.now();if(m.t==="ping")return;if(m.t==="lobby"){S=m.s;if(!asTable)renderJoin()}else if(m.t==="state")onState(m.s,m.you);else if(m.t==="err")toast(m.msg)};
@@ -638,7 +641,7 @@ function startClient(room,asTable){
    cl.on("connect",()=>{cl.subscribe(base+"c/"+me,()=>{pub({from:me,t:"hello"});clearInterval(hello);hello=setInterval(()=>{if(!got)pub({from:me,t:"hello"})},3000)})});
    cl.on("message",(t,buf)=>{if(via==="p2p"){clearInterval(hello);try{cl.end(true)}catch(x){}return}let m;try{m=JSON.parse(String(buf))}catch(e){return}
     if(!got){got=true;clearTimeout(giveUp);clearInterval(hello);via="relay";gen++;try{PEER&&PEER.destroy()}catch(x){}
-     CONN={open:true,send:x=>pub({from:me,m:x}),close(){}};wasIn=true;setNet("Collegato (tramite server di appoggio)");
+     CONN={open:true,send:x=>pub({from:me,m:x}),close(){}};window.RELAY_HELLO=()=>pub({from:me,t:"hello"});wasIn=true;setNet("Collegato (tramite server di appoggio)");
      setInterval(()=>pub({from:me,t:"alive"}),10000)}
     handle(m);if(m.t==="lobby"){welcomed=true;onHello()}});
    cl.on("reconnect",()=>{if(got)setNet("Collegamento perso, riprovo…")});
@@ -931,7 +934,7 @@ $("#addEn").onclick=()=>{const n=$("#newEnName").value.trim();if(!n){$("#setupEr
 $("#createRoom").onclick=()=>{const pcs=SETUP.pcs.filter(p=>p.name.trim());const st=newState({room:roomCode(),map:SETUP.map,title:SETUP.title,pcs,enemies:SETUP.enemies.filter(e=>e.n>0),combat:SETUP.combat});history.replaceState(null,"",location.pathname+"?master="+encodeURIComponent(st.room));startMaster(st)};
 
 function offerMerge(cfg,info,MB){show("#scrHome");$("#scrHome .box").innerHTML=`<div class="card"><h2>C'è una battaglia in corso</h2><p>«${esc(info.title)}», stanza <b>${esc(info.room)}</b>, è aperta in un'altra scheda.</p><p class="note">Posso aggiungere i nemici che mancano, in riserva, senza toccare il resto.</p><div class="row"><button class="pri" id="doMerge">Aggiungi alla battaglia in corso</button><button id="doNew">Nuova battaglia</button></div><div class="note" id="mergeOut"></div></div>`;
- $("#doMerge").onclick=()=>MB.postMessage({t:"merge",room:info.room,enemies:cfg.enemies||[]});$("#doNew").onclick=()=>openSetup(cfg)}
+ $("#doMerge").onclick=()=>MB.postMessage({t:"merge",room:info.room,enemies:cfg.enemies||[]});$("#doNew").onclick=()=>{MB.postMessage({t:"close",room:info.room});openSetup(cfg)}}
 /* ================= AVVIO ================= */
 (function boot(){
  const q=new URLSearchParams(location.search);const h=location.hash;
