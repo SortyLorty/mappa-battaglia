@@ -511,7 +511,7 @@ function newState(cfg){
  return st;
 }
 let UID=1;
-function mkTok(kind,p,[x,y],hidden){return{id:"t"+(Date.now().toString(36))+(UID++),kind,name:p.name,color:p.color||"#888",speed:+p.speed||9,dv:+p.dv||0,x,y,hidden:!!hidden,used:0,dash:false,owner:null}}
+function mkTok(kind,p,[x,y],hidden){return{id:"t"+(Date.now().toString(36))+(UID++),kind,name:p.name,color:p.color||"#888",speed:+p.speed||9,dv:+p.dv||0,x,y,hidden:!!hidden,used:0,dash:false,owner:null,ini:null,inib:+p.ini||0}}
 const tokAt=(x,y,exceptId)=>S.tokens.find(t=>!t.reserve&&t.x===x&&t.y===y&&t.id!==exceptId);
 const tok=id=>S&&S.tokens.find(t=>t.id===id);
 
@@ -603,6 +603,7 @@ function onMasterMsg(conn,m){
  if(m.t==="mod"){if(c.id!==m.id)return;const t=tok(m.id);if(t){t.mult=m.mult===2?2:1;t.bonus=Math.max(-30,Math.min(60,+m.bonus||0));broadcast();renderSide();draw()}return}
  if(m.t==="undo"){if(c.id!==m.id)return;const t=tok(m.id);if(t&&!S.free&&S.turn===t.id&&t.sx!=null){t.x=t.sx;t.y=t.sy;t.used=0;updateExplored();broadcast();renderSide();draw()}return}
  if(m.t==="hide"){if(c.id!==m.id)return;const t=tok(m.id);if(t){t.hidden=!t.hidden;broadcast();renderSide();draw();toast(t.name+(t.hidden?" si nasconde":" esce allo scoperto"))}return}
+ if(m.t==="ini"){if(c.id!==m.id)return;const t=tok(m.id);if(t){const v=parseInt(m.v,10);t.ini=isNaN(v)?null:Math.max(-10,Math.min(60,v));broadcast();renderSide();toast(t.name+": iniziativa "+t.ini)}return}
  if(m.t==="torch"){if(c.id!==m.id)return;const t=tok(m.id);if(t){t.torch=!t.torch;updateExplored();broadcast();renderSide();draw();toast(t.name+(t.torch?" accende una torcia":" spegne la torcia"))}return}
  if(m.t==="endturn"){if(c.id===S.turn){nextTurn();}return}
 }
@@ -846,6 +847,10 @@ function renderSide(){
   <div class="row"><button id="sHide" class="${sel.hidden?"on":""}">${sel.kind==="enemy"?(sel.hidden?"Nascosto: mostra ai giocatori":"Nascondi ai giocatori"):(sel.hidden?"Nascosto: esce allo scoperto":"Nascondi")}</button><button id="sTurn">Dai il turno</button><button id="sDash" class="${sel.dash?"on":""}">Scatto</button>${S.light!=="luce"?`<button id="sTorch" class="${sel.torch?"on":""}">Torcia</button>`:""}<button id="sDown">${sel.down?"Rialza":"A terra / morto"}</button><button class="dng" id="sDel">Togli</button></div>
   <div class="note">Tocca una casella della mappa per spostarlo.</div></div>`:'<div class="note">Tocca un segnalino sulla mappa per selezionarlo e spostarlo.</div>'}
  ${S.tokens.some(t=>t.reserve&&!t.escaped)?`<h3>In riserva</h3><div class="note">Entrano a metà scontro. Premi «Fai entrare», poi tocca la casella.</div>${S.tokens.filter(t=>t.reserve&&!t.escaped).map(t=>`<div class="row"><span class="dot" style="width:14px;height:14px;border-radius:50%;background:${t.color}"></span><b style="flex:1">${esc(t.name)}</b><button data-place="${t.id}" class="${EDIT==="place:"+t.id?"on":""}">${EDIT==="place:"+t.id?"Tocca la mappa…":"Fai entrare"}</button></div>`).join("")}`:""}
+ ${S.free?"":`<h3>Iniziativa${S.round?` · round ${S.round}`:""}</h3>
+ <div class="note">I giocatori scrivono la loro dal telefono; i nemici li tira la mappa (un tiro per gruppo, con il loro bonus). Puoi correggere ogni numero. Il turno segue quest'ordine.</div>
+ <div class="row"><button id="mIniRoll">Tira per i nemici</button><button id="mIniClear">Azzera iniziative</button></div>
+ <div style="display:flex;flex-direction:column;gap:4px">${iniOrder().map(t=>`<div class="row" style="gap:6px;align-items:center"><input type="number" class="ini-in" data-ini="${t.id}" value="${t.ini==null?"":t.ini}" placeholder="—" style="width:64px"><span class="dot" style="width:12px;height:12px;border-radius:50%;background:${t.color}"></span><span style="flex:1;${t.id===S.turn?"font-weight:700":""}">${esc(t.name)}${t.id===S.turn?" ◀":""}</span></div>`).join("")}</div>`}
  <h3>Segnalini</h3>
  <div style="display:flex;flex-direction:column;gap:6px">${S.tokens.filter(t=>!t.reserve).map(t=>`<div class="tok ${t.id===SEL?"sel":""} ${t.id===S.turn?"cur":""}" data-id="${t.id}"><span class="dot" style="background:${t.color};opacity:${t.hidden?.45:1}"></span><b>${esc(t.name)}</b><small>${t.down?"a terra":t.hidden?(t.kind==="enemy"?"invisibile ai giocatori":"nascosto"):t.owner?esc(t.owner):""}</small></div>`).join("")}</div>
  <div class="row"><input id="mNewName" placeholder="Nuovo nemico" style="flex:1;min-width:120px"><input id="mNewN" type="number" min="1" value="1" aria-label="Quantità"><button id="mAdd">+ In riserva</button></div>
@@ -865,6 +870,9 @@ function renderSide(){
  on("mResetFog",()=>{S.explored={};updateExplored();broadcast();draw()});
  on("sHide",()=>{sel.hidden=!sel.hidden;broadcast();renderSide();draw()});
  on("sTurn",()=>{giveTurn(sel.id)});on("sDash",()=>{sel.dash=!sel.dash;broadcast();renderSide();draw()});
+ on("mIniRoll",()=>{const n=rollEnemyIni();broadcast();renderSide();toast(n?"Iniziativa tirata per "+n+" gruppi":"Tutti i nemici hanno già un'iniziativa")});
+ on("mIniClear",()=>{S.tokens.forEach(t=>t.ini=null);S.round=0;broadcast();renderSide();toast("Iniziative azzerate")});
+ sd.querySelectorAll(".ini-in").forEach(inp=>inp.onchange=()=>{const t=tok(inp.dataset.ini);if(!t)return;const v=inp.value.trim();t.ini=v===""?null:+v;broadcast();renderSide()});
  on("sDown",()=>{sel.down=!sel.down;broadcast();renderSide();draw()});
  on("sTorch",()=>{sel.torch=!sel.torch;updateExplored();broadcast();renderSide();draw()});
  on("mExitAll",()=>{S.exits.forEach(e=>e.found=true);broadcast();renderSide();draw();toast("Punti di fuga rivelati")});
@@ -877,7 +885,9 @@ function renderSide(){
  sd.querySelectorAll(".tok").forEach(el=>el.onclick=()=>{const id=el.dataset.id;if(!S.free&&SEL===id){giveTurn(id)}else{SEL=id;renderSide();draw()}});
 }
 function giveTurn(id){const t=tok(id);if(!t)return;S.free=false;S.turn=id;t.used=0;t.dash=false;t.mult=1;t.bonus=0;t.sx=t.x;t.sy=t.y;broadcast();renderSide();renderBar();draw()}
-function nextTurn(){const list=S.tokens.filter(t=>!t.down&&!t.reserve);if(!list.length)return;const i=list.findIndex(t=>t.id===S.turn);giveTurn(list[(i+1)%list.length].id)}
+function iniOrder(){const all=S.tokens.filter(t=>!t.reserve);return all.map((t,i)=>[t,i]).sort((a,b)=>{const x=a[0].ini,y=b[0].ini;if(x==null&&y==null)return a[1]-b[1];if(x==null)return 1;if(y==null)return -1;if(y!==x)return y-x;if(a[0].kind!==b[0].kind)return a[0].kind==="enemy"?1:-1;return a[1]-b[1]}).map(p=>p[0])}
+function nextTurn(){const list=iniOrder().filter(t=>!t.down);if(!list.length)return;const i=list.findIndex(t=>t.id===S.turn);if(i===-1||i===list.length-1){S.round=(S.round||0)+1;toast("Round "+S.round)}giveTurn(list[(i+1)%list.length].id)}
+function rollEnemyIni(){const groups={};S.tokens.filter(t=>t.kind!=="pc"&&!t.reserve&&t.ini==null).forEach(t=>{const g=t.name.replace(/\s\d+$/,"");if(groups[g]==null)groups[g]=1+Math.floor(Math.random()*20)+(t.inib||0);t.ini=groups[g]});return Object.keys(groups).length}
 function renderBar(){
  const b=$("#bar");if(!S){b.innerHTML="";return}
  if(ROLE==="master"){const sel=tok(SEL);if(PREVIEW&&sel){b.innerHTML=`<div class="info">${esc(sel.name)}: <b>${PREVIEW.cost!=null?fmtM(PREVIEW.cost*M):"fuori raggio"}</b>. Tocca di nuovo la casella o conferma.</div><button class="pri" id="bGo">Conferma</button><button id="bNo">Annulla</button>`;b.querySelector("#bGo").onclick=()=>{const t=tok(SEL);const err=applyMove(SEL,PREVIEW.x,PREVIEW.y,true);if(err)toast(err);else{if(!S.free&&S.turn===SEL&&PREVIEW.cost!=null)t.used+=PREVIEW.cost;updateExplored();broadcast();renderSide()}PREVIEW=null;renderBar();draw()};b.querySelector("#bNo").onclick=()=>{PREVIEW=null;renderBar();draw()};return}
@@ -887,6 +897,7 @@ const me=tok(ME);if(!me){b.innerHTML='<div class="info">In attesa…</div>';retu
  const myTurn=S.free||S.turn===ME;const left=S.free?null:Math.max(0,budget(me));
  if(PREVIEW&&PREVIEW.id===ME){b.innerHTML=`<div class="info">Percorso: <b>${fmtM(PREVIEW.cost*M)}</b>${S.free?"":" · restano "+fmtM(Math.max(0,budget(me)-PREVIEW.cost)*M)}</div><button class="pri" id="bGo">Conferma movimento</button><button id="bNo">Annulla</button>`;
   b.querySelector("#bGo").onclick=()=>{send({t:"move",id:ME,x:PREVIEW.x,y:PREVIEW.y});PREVIEW=null;renderBar();draw()};b.querySelector("#bNo").onclick=()=>{PREVIEW=null;renderBar();draw()};return}
+ if(!S.free&&me.ini==null&&!S.turn){b.innerHTML=`<div class="info">Combattimento! Tira l'iniziativa e scrivi il totale:</div><input id="bIni" type="number" inputmode="numeric" style="width:80px;font-size:18px" placeholder="es. 15"><button class="pri" id="bIniGo">Invia</button>`;b.querySelector("#bIniGo").onclick=()=>{const v=b.querySelector("#bIni").value;if(v==="")return;send({t:"ini",id:ME,v})};return}
  const mod=(me.mult===2?"×2 ":"")+(me.bonus?((me.bonus>0?"+":"")+fmtM(me.bonus)):"");
  b.innerHTML=`<div class="info"><b style="color:${me.color}">${esc(me.name)}</b> · ${S.free?"esplorazione libera, nessun limite":myTurn?`velocità <b>${fmtM(turnSpeed(me)*(me.dash?2:1))}</b>${mod||me.dash?` <small class="note">(${[mod.trim(),me.dash?"Scatto":""].filter(Boolean).join(", ")})</small>`:""} · restano <b>${fmtM(left*M)}</b>`:`turno di ${esc(tok(S.turn)?.name||"—")}`}</div>
  ${!S.free&&myTurn?`<button id="bDash" class="${me.dash?"on":""}">Scatto</button><button id="bX2" class="${me.mult===2?"on":""}" title="Velocità raddoppiata, per esempio con l'incantesimo Velocità">×2</button><button id="bMinus" aria-label="Velocità meno 1,5 metri">−1,5</button><button id="bPlus" aria-label="Velocità più 1,5 metri">+1,5</button>${me.used?'<button id="bUndo">Annulla movimento</button>':""}<button class="pri" id="bEnd">Fine turno</button>`:""}
